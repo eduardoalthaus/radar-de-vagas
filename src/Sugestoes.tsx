@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { supabase, type Modelo, type PerfilBusca, type Sugestao } from './lib'
 import Kit from './Kit'
 
+const FONTES_GLOBAL = new Set(['Remotive', 'Himalayas', 'Jobicy', 'RemoteOK'])
 const corNota = (n: number) => (n >= 75 ? '#2fb86b' : n >= 60 ? '#4c8dff' : '#e8a33d')
 
 function descreverBusca(p: PerfilBusca | null) {
@@ -19,7 +20,7 @@ function haQuanto(d: string | null) {
   return dias <= 0 ? 'hoje' : dias === 1 ? 'ontem' : `há ${dias} dias`
 }
 
-export default function Sugestoes({ sugestoes, perfil, modelos, onEditarPerfil, onGerenciarModelos, onAplicar, onSalvar, onDescartar, onRecarregar }: {
+export default function Sugestoes({ sugestoes, perfil, modelos, onEditarPerfil, onGerenciarModelos, onAplicar, onSalvar, onDescartar, onDescartarLista, onRecarregar }: {
   sugestoes: Sugestao[]
   perfil: PerfilBusca | null
   modelos: Modelo[]
@@ -28,11 +29,14 @@ export default function Sugestoes({ sugestoes, perfil, modelos, onEditarPerfil, 
   onAplicar: (s: Sugestao) => void
   onSalvar: (s: Sugestao) => void
   onDescartar: (s: Sugestao) => void
+  onDescartarLista: (lista: Sugestao[]) => Promise<void>
   onRecarregar: () => Promise<void>
 }) {
   const [buscando, setBuscando] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [fonte, setFonte] = useState('todas')
+  const [idioma, setIdioma] = useState<'todos' | 'br' | 'en'>('todos')
+  const [filtroTexto, setFiltroTexto] = useState('')
   // Vagas cuja página de candidatura foi aberta, esperando eu confirmar que enviei
   const [abertas, setAbertas] = useState<Set<string>>(new Set())
   const alternar = (id: string, on: boolean) =>
@@ -58,7 +62,14 @@ export default function Sugestoes({ sugestoes, perfil, modelos, onEditarPerfil, 
 
   const novas = sugestoes.filter(s => s.estado === 'nova')
   const fontes = [...new Set(novas.map(s => s.fonte))].sort()
-  const lista = novas.filter(s => fonte === 'todas' || s.fonte === fonte)
+  const termo = filtroTexto.trim().toLowerCase()
+  const lista = novas.filter(s => {
+    if (fonte !== 'todas' && s.fonte !== fonte) return false
+    if (idioma === 'br' && FONTES_GLOBAL.has(s.fonte)) return false
+    if (idioma === 'en' && !FONTES_GLOBAL.has(s.fonte)) return false
+    if (termo && !`${s.titulo} ${s.empresa ?? ''} ${s.motivos.join(' ')}`.toLowerCase().includes(termo)) return false
+    return true
+  })
 
   return (
     <div className="sugestoes">
@@ -71,6 +82,12 @@ export default function Sugestoes({ sugestoes, perfil, modelos, onEditarPerfil, 
           </p>
         </div>
         <div className="sug-acoes">
+          <input className="busca" placeholder="Filtrar sugestões…" value={filtroTexto} onChange={e => setFiltroTexto(e.target.value)} />
+          <select value={idioma} onChange={e => setIdioma(e.target.value as 'todos' | 'br' | 'en')} aria-label="Filtrar por idioma">
+            <option value="todos">Todos os idiomas</option>
+            <option value="br">🇧🇷 Brasil (PT)</option>
+            <option value="en">🌎 Internacionais (EN)</option>
+          </select>
           <select value={fonte} onChange={e => setFonte(e.target.value)} aria-label="Filtrar por fonte">
             <option value="todas">Todas as fontes</option>
             {fontes.map(f => <option key={f}>{f}</option>)}
@@ -78,6 +95,11 @@ export default function Sugestoes({ sugestoes, perfil, modelos, onEditarPerfil, 
           <button className="btn" onClick={onGerenciarModelos}>📝 Modelos</button>
           <button className="btn" onClick={onEditarPerfil}>⚙️ Meu perfil</button>
           <button className="btn primary" onClick={buscarAgora} disabled={buscando}>{buscando ? 'Buscando…' : '🔎 Buscar agora'}</button>
+          {lista.length > 0 && (
+            <button className="btn ghost" onClick={() => confirm(`Descartar ${lista.length} sugestão(ões) exibida(s)?`) && onDescartarLista(lista)}>
+              Limpar ({lista.length})
+            </button>
+          )}
         </div>
       </div>
       {msg && <p className="aviso-busca">{msg}</p>}

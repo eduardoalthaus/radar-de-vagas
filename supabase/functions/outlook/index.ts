@@ -82,16 +82,16 @@ async function callback(url: URL) {
 // A ordem importa: uma recusa costuma mencionar "etapa", um convite de entrevista pode citar "teste"
 const REGRAS: [Tipo, RegExp][] = [
   // "Obrigada pelo interesse em fazer parte do nosso time!" é o assunto padrão de recusa da Gupy
-  ['recusa', /nao (seguiremos|vamos seguir|avancou|avancara|foi selecionad|prosseguir|daremos continuidade)|infelizmente|processo (foi )?(encerrad|finalizad|cancelad)|outr[oa]s? (candidat|perfi)|reprovad|nao foi possivel seguir|(obrigad[oa]|agradecemos) pelo interesse|agradecemos (a )?sua participacao|optamos por (dar andamento|seguir|prosseguir) com outr|vaga (foi )?descontinuada|seguiremos em conexao/],
-  ['oferta', /proposta|carta oferta|voce foi aprovad|foi contratad|bem[- ]vind[oa] ao time|parabens.{0,40}aprovad/],
-  ['entrevista', /entrevista|bate[- ]papo|conversa com (o|a) (gestor|lider|time|rh)/],
-  ['teste', /teste|desafio|case tecnico|avaliacao|fit cultural|prova |mapeamento comportamental|etapa (de )?video|concluir etapa|etapa .{0,60}desbloqueada|etapa desbloqueada foi/],
-  ['candidatura', /confirmacao de candidatura|recebemos (a )?sua candidatura|candidatura (foi )?(realizada|recebida|enviada|confirmada|concluida)|inscricao (foi )?(realizada|confirmada|concluida)|obrigad[oa] por se (candidatar|inscrever)/],
-  ['avanco', /avancou|proxima etapa|nova etapa|mudou de etapa|segue no processo|continua no processo/],
+  ['recusa', /nao (seguiremos|vamos seguir|avancou|avancara|foi selecionad|prosseguir|daremos continuidade)|infelizmente|processo (foi )?(encerrad|finalizad|cancelad)|outr[oa]s? (candidat|perfi)|reprovad|nao foi possivel seguir|(obrigad[oa]|agradecemos) pelo interesse|agradecemos (a )?sua participacao|optamos por (dar andamento|seguir|prosseguir) com outr|vaga (foi )?descontinuada|seguiremos em conexao|unfortunately|not (be )?moving forward|decided to (move|proceed) with other|other candidates|position has been (filled|closed)|not selected|regret to inform|will not be proceeding/],
+  ['oferta', /proposta|carta oferta|voce foi aprovad|foi contratad|bem[- ]vind[oa] ao time|parabens.{0,40}aprovad|job offer|offer letter|pleased to offer|welcome to the team|congratulations.{0,40}offer/],
+  ['entrevista', /entrevista|bate[- ]papo|conversa com (o|a) (gestor|lider|time|rh)|interview|schedule a call|chat with (our|the) (team|hiring|recruiter)|meet the team/],
+  ['teste', /teste|desafio|case tecnico|avaliacao|fit cultural|prova |mapeamento comportamental|etapa (de )?video|concluir etapa|etapa .{0,60}desbloqueada|etapa desbloqueada foi|technical (test|assessment|challenge)|coding challenge|take[- ]home|case study|online assessment|hackerrank|codility|testgorilla/],
+  ['candidatura', /confirmacao de candidatura|recebemos (a )?sua candidatura|candidatura (foi )?(realizada|recebida|enviada|confirmada|concluida)|inscricao (foi )?(realizada|confirmada|concluida)|obrigad[oa] por se (candidatar|inscrever)|application (received|submitted|confirmed)|thank you for applying|thanks for applying|we received your application/],
+  ['avanco', /avancou|proxima etapa|nova etapa|mudou de etapa|segue no processo|continua no processo|next step|moving you forward|shortlisted/],
 ]
 
-// E-mails da Gupy que não são sobre uma candidatura: alertas de vaga, banco de talentos, cadastro
-const ALERTA = /^nova vaga|vagas? (recomendad|para voce|que combinam|novas)|novas oportunidades|encontramos vagas|receba vagas|queremos voce no banco de talentos|confirmar seu e-?mail|convite pra conhecer/
+// E-mails de portais que não são sobre uma candidatura: alertas de vaga, banco de talentos, cadastro
+const ALERTA = /^nova vaga|vagas? (recomendad|para voce|que combinam|novas)|novas oportunidades|encontramos vagas|receba vagas|queremos voce no banco de talentos|confirmar seu e-?mail|convite pra conhecer|job alert|new jobs? for you|alerta de vaga|quem visualizou seu perfil|viewed your profile|convite para conectar|resumo semanal|weekly digest/
 
 function classificar(texto: string): Tipo {
   const t = norm(texto)
@@ -104,11 +104,18 @@ function pistasDoLink(link: string | null) {
   if (!link) return { sub: null as string | null, jobId: null as string | null }
   try {
     const u = new URL(link)
-    const sub = u.hostname.endsWith('.gupy.io') ? u.hostname.replace('.gupy.io', '') : null
-    // Links da Gupy trazem {"jobId":123,...} em base64 no caminho
-    const b64 = u.pathname.split('/').pop() ?? ''
-    const jobId = atob(b64.replace(/-/g, '+').replace(/_/g, '/')).match(/"jobId":(\d+)/)?.[1] ?? null
-    return { sub, jobId }
+    if (u.hostname.endsWith('.gupy.io')) {
+      const sub = u.hostname.replace('.gupy.io', '')
+      const b64 = u.pathname.split('/').pop() ?? ''
+      const jobId = atob(b64.replace(/-/g, '+').replace(/_/g, '/')).match(/"jobId":(\d+)/)?.[1] ?? null
+      return { sub, jobId }
+    }
+    if (u.hostname.endsWith('.solides.com.br')) {
+      const sub = u.hostname.replace('.vagas.solides.com.br', '').replace('.solides.com.br', '')
+      const jobId = u.pathname.match(/\/vaga\/(\d+)/)?.[1] ?? null
+      return { sub, jobId }
+    }
+    return { sub: null, jobId: null }
   } catch {
     return { sub: null, jobId: null }
   }
@@ -169,6 +176,23 @@ function novoStatus(atual: Status, tipo: Tipo): Status | null {
 
 // ---------- leitura ----------
 
+const PORTAIS: [RegExp, string][] = [
+  [/gupy/i, 'Gupy'],
+  [/solides/i, 'Sólides'],
+  [/greenhouse/i, 'Greenhouse'],
+  [/lever\.co/i, 'Lever'],
+  [/workday|myworkday/i, 'Workday'],
+  [/ashby/i, 'Ashby'],
+  [/smartrecruiters/i, 'SmartRecruiters'],
+  [/linkedin/i, 'LinkedIn'],
+  [/inhire/i, 'InHire'],
+  [/compleo/i, 'Compleo'],
+  [/pandape/i, 'PandaPé'],
+  [/kenoby/i, 'Kenoby'],
+]
+const nomePortal = (remetente: string) => PORTAIS.find(([re]) => re.test(remetente))?.[1] ?? 'E-mail'
+const BUSCA_GRAPH = '"from:gupy" OR "from:solides" OR "from:greenhouse" OR "from:lever" OR "from:workday" OR "from:ashby" OR "from:smartrecruiters" OR "from:linkedin" OR "from:inhire" OR "from:compleo" OR "from:pandape" OR "from:kenoby"'
+
 async function lerConexao(userId: string) {
   const { data: c } = await admin.from('conexoes_email').select('*').eq('user_id', userId).single()
   if (!c) return { lidos: 0 }
@@ -178,39 +202,44 @@ async function lerConexao(userId: string) {
     const desde = new Date(c.ultima_leitura ?? Date.now() - DIAS_INICIAIS * 86_400_000).toISOString()
     const inicio = new Date().toISOString()
 
-    // Busca só e-mails cujo remetente cita "gupy", em qualquer pasta, independente do volume da caixa.
+    // Busca e-mails de portais e ATS conhecidos em qualquer pasta, independente do volume da caixa.
     // $search não aceita $filter/$orderby junto, então o corte por data é feito aqui.
     const msgs: any[] = []
-    let url: string | null = `/me/messages?$search=${encodeURIComponent('"from:gupy"')}` +
+    let url: string | null = `/me/messages?$search=${encodeURIComponent(BUSCA_GRAPH)}` +
       '&$top=50&$select=id,subject,from,receivedDateTime,bodyPreview,body'
     for (let pagina = 0; url && pagina < 20; pagina++) {
       const r = await graph(url, t.access_token)
       msgs.push(...r.value)
       url = r['@odata.nextLink'] ?? null
     }
-    // Só e-mails da Gupy desde a última leitura, sem os alertas de "nova vaga para você"
-    const daGupy = msgs
+    // Só e-mails de portais/ATS desde a última leitura, sem alertas de vaga ou spam
+    const relevantes = msgs
       .filter(m => m.receivedDateTime >= desde)
-      .filter(m => /gupy/i.test(m.from?.emailAddress?.address ?? '') && !ALERTA.test(norm(m.subject ?? '')))
+      .filter(m => {
+        const end = m.from?.emailAddress?.address ?? ''
+        return PORTAIS.some(([re]) => re.test(end)) && !ALERTA.test(norm(m.subject ?? ''))
+      })
       .sort((a, b) => a.receivedDateTime.localeCompare(b.receivedDateTime))
 
     const { data: vagas } = await admin.from('vagas').select('id, empresa, cargo, link, status').eq('user_id', userId)
     const lista = (vagas ?? []) as Vaga[]
 
-    for (const m of daGupy) {
+    for (const m of relevantes) {
       const texto = `${m.subject ?? ''}\n${m.body?.content ?? m.bodyPreview ?? ''}`
       const tipo = classificar(texto)
       const vaga = associar(texto, lista)
+      const remetente = m.from?.emailAddress?.address ?? ''
+      const portal = nomePortal(remetente)
       const { data: novo } = await admin.from('emails_recebidos').upsert({
         user_id: userId, mensagem_id: m.id, recebido_em: m.receivedDateTime,
-        remetente: m.from?.emailAddress?.address, assunto: m.subject, trecho: (m.bodyPreview ?? '').slice(0, 300),
+        remetente, assunto: m.subject, trecho: (m.bodyPreview ?? '').slice(0, 300),
         tipo, vaga_id: vaga?.id ?? null,
       }, { onConflict: 'user_id,mensagem_id', ignoreDuplicates: true }).select().maybeSingle()
       if (!novo || !vaga) continue
 
       const data = m.receivedDateTime.slice(0, 10)
       await admin.from('eventos').insert({
-        vaga_id: vaga.id, user_id: userId, tipo: EVENTO[tipo], data, descricao: `Gupy: ${ROTULO[tipo]} (${m.subject ?? 'sem assunto'})`,
+        vaga_id: vaga.id, user_id: userId, tipo: EVENTO[tipo], data, descricao: `${portal}: ${ROTULO[tipo]} (${m.subject ?? 'sem assunto'})`,
       })
       const status = novoStatus(vaga.status, tipo)
       if (status) {
@@ -221,17 +250,15 @@ async function lerConexao(userId: string) {
     }
 
     await admin.from('conexoes_email').update({ refresh_token: t.refresh_token, ultima_leitura: inicio, erro: null }).eq('user_id', userId)
-    // Resumo dos remetentes ajuda a ver se a Gupy usa algum endereço que o filtro não pega
     const dominios: Record<string, number> = {}
     for (const m of msgs) {
       const d = (m.from?.emailAddress?.address ?? '?').split('@').pop()!.toLowerCase()
       dominios[d] = (dominios[d] ?? 0) + 1
     }
     const principais = Object.entries(dominios).sort((a, b) => b[1] - a[1]).slice(0, 15)
-    // Assuntos que ficaram de fora (alerta ou antigos), para conferir se o filtro está certo
-    const ignorados = msgs.filter(m => !daGupy.includes(m))
+    const ignorados = msgs.filter(m => !relevantes.includes(m))
       .map(m => `${m.receivedDateTime.slice(0, 10)} ${m.subject ?? ''}`).sort().reverse().slice(0, 50)
-    return { lidos: daGupy.length, analisados: msgs.length, principais, ignorados }
+    return { lidos: relevantes.length, analisados: msgs.length, principais, ignorados }
   } catch (err) {
     const msg = String((err as Error).message ?? err)
     await admin.from('conexoes_email').update({

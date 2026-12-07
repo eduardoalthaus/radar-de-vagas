@@ -246,6 +246,12 @@ a.btn { text-decoration: none; text-align: center; }
   border: 1px solid var(--border); background: var(--surface-2); border-radius: 20px; padding: 6px 14px; cursor: pointer;
 }
 .modalidades button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.check {
+  display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 8px;
+  cursor: pointer; font-size: 13px; color: var(--text) !important;
+}
+.check input { width: auto; margin-top: 3px; flex-shrink: 0; }
+.check small { display: block; color: var(--muted); font-size: 11px; }
 .link.alinhar { justify-self: start; padding: 0; }
 .convite-form { display: flex; gap: 8px; }
 .convites { list-style: none; margin: 0; padding: 0; display: grid; }

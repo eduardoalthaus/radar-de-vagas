@@ -41,6 +41,7 @@ export function criarDemonstracao(): SupabaseClient {
     select() { return this }
     eq(c: string, v: unknown) { this.filtros.push(l => l[c] === v); return this }
     neq(c: string, v: unknown) { this.filtros.push(l => l[c] !== v); return this }
+    in(c: string, vs: unknown[]) { this.filtros.push(l => vs.includes(l[c])); return this }
     order(c: string, o?: { ascending?: boolean }) { this.ordens.push([c, o?.ascending ?? true]); return this }
     limit(n: number) { this.limite = n; return this }
     single() { this.modo = 'um'; return this }

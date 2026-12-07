@@ -10,6 +10,7 @@ type Perfil = {
   cargos: string[]
   competencias: string[]
   excluir: string[]
+  sem_graduacao?: boolean
   nota_minima: number
   nivel: 'junior' | 'pleno' | 'senior'
   modalidades: Modalidade[]
@@ -259,6 +260,18 @@ async function remoteok(): Promise<Vaga[]> {
 // ---------- pontuação ----------
 
 const LIBERADO = /worldwide|anywhere|global|latam|latin america|south america|americas|brazil|brasil/
+const FORMACAO = /(ensino\s+superior\s+(completo|concluido|em)|graduacao\s+(completa|concluida|em)|superior\s+(completo|concluido)|formacao\s+(superior|academica|universitaria)|bacharelado\s+em|licenciatura\s+em|pos[-\s]?graduacao|especializacao\s+em|mestrado|doutorado|mba\b|bachelor'?s?\s+degree|master'?s?\s+degree|b\.?s\.?\s+or\s+m\.?s\.?|bs\/ms|phd\b|university\s+degree|college\s+degree|degree\s+in\s+(computer|software|data|engineering|information|math|statistics))/g
+const ATENUANTE_FORMACAO = /desejavel|diferencial|plus|preferred|nice to have|optional|ou experiencia|or equivalent|equivalent experience|experiencia equivalente|ou vivencia|cursando|nao obrigatorio|sem exigencia/
+
+// Detecta exigência de graduação/pós na vaga, ignorando quando aparece como diferencial ou aceita experiência equivalente
+function exigeFormacao(corpo: string): boolean {
+  for (const m of corpo.matchAll(FORMACAO)) {
+    const inicio = Math.max(0, (m.index ?? 0) - 60)
+    const fim = Math.min(corpo.length, (m.index ?? 0) + m[0].length + 90)
+    if (!ATENUANTE_FORMACAO.test(corpo.slice(inicio, fim))) return true
+  }
+  return false
+}
 
 function pontuar(v: Vaga, p: Perfil): { nota: number; motivos: string[] } | null {
   const titulo = semAcento(v.titulo)
@@ -266,6 +279,7 @@ function pontuar(v: Vaga, p: Perfil): { nota: number; motivos: string[] } | null
 
   const excluido = p.excluir.find(t => contem(titulo, t))
   if (excluido) return null
+  if (p.sem_graduacao && exigeFormacao(corpo)) return null
   // Vaga internacional restrita a outro país: não dá para aplicar do Brasil
   const local = semAcento(v.local ?? '')
   if (v.global && local && !LIBERADO.test(local)) return null
@@ -362,6 +376,10 @@ async function rodar(perfil: Perfil) {
   ]
 
   const limite = Date.now() - MAX_DIAS * 86_400_000
+  // Remove sugestões novas expiradas (> 30 dias) para não acumular vagas antigas
+  await admin.from('sugestoes').delete()
+    .eq('user_id', perfil.user_id).eq('estado', 'nova').lt('created_at', new Date(limite).toISOString())
+
   const vistas: Assinatura[] = []
   const linhas = []
   for (const v of todas) {

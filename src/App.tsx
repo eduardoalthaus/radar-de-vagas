@@ -133,6 +133,12 @@ export default function App() {
     falhou((await supabase.from('sugestoes').update({ estado }).eq('id', s.id)).error)
   }
 
+  async function descartarLista(lista: Sugestao[]) {
+    const ids = new Set(lista.map(s => s.id))
+    setSugestoes(ss => ss.filter(x => !ids.has(x.id)))
+    falhou((await supabase.from('sugestoes').update({ estado: 'descartada' }).in('id', [...ids])).error)
+  }
+
   async function salvarSugestao(s: Sugestao, aplicada: boolean) {
     const { data, error } = await supabase.from('vagas').insert({
       empresa: s.empresa ?? s.fonte, cargo: s.titulo, link: s.url, origem: s.fonte,
@@ -198,7 +204,7 @@ export default function App() {
         {visao === 'sugestoes' ? (
           <Sugestoes sugestoes={sugestoes} perfil={perfil ?? null} modelos={modelos} onEditarPerfil={() => setPainel('perfil')}
             onGerenciarModelos={() => setPainel('modelos')} onAplicar={s => salvarSugestao(s, true)} onSalvar={s => salvarSugestao(s, false)}
-            onDescartar={s => marcarSugestao(s, 'descartada')} onRecarregar={carregar} />
+            onDescartar={s => marcarSugestao(s, 'descartada')} onDescartarLista={descartarLista} onRecarregar={carregar} />
         ) : !vagas.length ? (
           <div className="vazio">
             <p>Nenhuma vaga ainda.</p>

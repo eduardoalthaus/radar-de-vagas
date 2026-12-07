@@ -15,6 +15,8 @@ type Form = {
   termos_global: string
   competencias: string
   excluir: string
+  sem_graduacao: boolean
+  buscar_ingles: boolean
   nota_minima: number
   curriculo_nome: string | null
 }
@@ -28,6 +30,8 @@ function doPerfil(p: PerfilBusca | null): Form {
     cidade: p?.cidade ?? '', estado: p?.estado ?? '', abrangencia: p?.abrangencia ?? 'cidade',
     cargos: texto(p?.cargos), termos_br: texto(p?.termos_br), termos_global: texto(p?.termos_global),
     competencias: texto(p?.competencias), excluir: texto(p?.excluir ?? exclusoesPadrao('pleno')),
+    sem_graduacao: p?.sem_graduacao ?? false,
+    buscar_ingles: (p?.termos_global?.length ?? 0) > 0,
     nota_minima: p?.nota_minima ?? 50, curriculo_nome: p?.curriculo_nome ?? null,
   }
 }
@@ -69,8 +73,9 @@ export default function PerfilEditor({ perfil, primeiroAcesso, onSalvo, onFechar
         cidade: r.cidade ?? f.cidade,
         estado: r.estado ?? f.estado,
         cargos: texto([...new Set(r.cargos.flatMap(c => [...c.pt, ...c.en]))]),
-        termos_br: texto(r.cargos.map(c => c.pt[0])),
+        termos_br: r.cargos.map(c => c.pt[0]).join(', '),
         termos_global: r.ingles ? texto([...new Set(r.cargos.map(c => c.en[0]))]) : '',
+        buscar_ingles: r.ingles,
         competencias: texto(r.competencias),
         excluir: texto(exclusoesPadrao(r.nivel)),
         curriculo_nome: arquivo.name,
@@ -92,7 +97,7 @@ export default function PerfilEditor({ perfil, primeiroAcesso, onSalvo, onFechar
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault()
-    if (!lista(form.termos_br).length && !lista(form.termos_global).length) {
+    if (!lista(form.termos_br).length && !(form.buscar_ingles && lista(form.termos_global).length)) {
       return setErro('Informe pelo menos um termo de busca (ou envie o currículo).')
     }
     if (presencial && (!form.estado || (form.abrangencia === 'cidade' && !form.cidade))) {
@@ -106,8 +111,10 @@ export default function PerfilEditor({ perfil, primeiroAcesso, onSalvo, onFechar
       nome: form.nome.trim() || null, nivel: form.nivel, modalidades: form.modalidades,
       cidade: form.cidade.trim() || null, estado: form.estado || null, abrangencia: form.abrangencia,
       cargos: lista(form.cargos), termos_br: lista(form.termos_br),
-      termos_global: form.modalidades.includes('remoto') ? lista(form.termos_global) : [],
-      competencias: lista(form.competencias), excluir: lista(form.excluir), nota_minima: form.nota_minima,
+      termos_global: form.modalidades.includes('remoto') && form.buscar_ingles ? lista(form.termos_global) : [],
+      competencias: lista(form.competencias), excluir: lista(form.excluir),
+      sem_graduacao: form.sem_graduacao,
+      nota_minima: form.nota_minima,
       curriculo_nome: form.curriculo_nome,
       curriculo_em: form.curriculo_nome !== perfil?.curriculo_nome ? new Date().toISOString() : perfil?.curriculo_em,
       updated_at: new Date().toISOString(),
@@ -177,6 +184,18 @@ export default function PerfilEditor({ perfil, primeiroAcesso, onSalvo, onFechar
         </>
       )}
 
+      <label className="check">
+        <input type="checkbox" checked={form.sem_graduacao} onChange={e => set('sem_graduacao', e.target.checked)} />
+        <span>Não tenho graduação na área <small>(ocultar vagas que exigem ensino superior ou pós)</small></span>
+      </label>
+
+      {form.modalidades.includes('remoto') && (
+        <label className="check">
+          <input type="checkbox" checked={form.buscar_ingles} onChange={e => set('buscar_ingles', e.target.checked)} />
+          <span>Incluir vagas internacionais em inglês <small>(Remotive, Himalayas, Jobicy, RemoteOK)</small></span>
+        </label>
+      )}
+
       <label>Cargos que me interessam
         <textarea rows={3} value={form.cargos} onChange={e => set('cargos', e.target.value)} />
         <small>Separados por vírgula. Cargo no título da vaga vale +45 pontos.</small>
@@ -195,10 +214,10 @@ export default function PerfilEditor({ perfil, primeiroAcesso, onSalvo, onFechar
             <textarea rows={2} value={form.termos_br} onChange={e => set('termos_br', e.target.value)} />
             <small>O que digitar na busca da Gupy, em cada modalidade escolhida.</small>
           </label>
-          {form.modalidades.includes('remoto') && (
+          {form.modalidades.includes('remoto') && form.buscar_ingles && (
             <label>Buscas internacionais (remoto)
               <textarea rows={2} value={form.termos_global} onChange={e => set('termos_global', e.target.value)} />
-              <small>Termos em inglês para Remotive, Himalayas e Jobicy. Deixe vazio para só vagas do Brasil.</small>
+              <small>Termos em inglês para Remotive, Himalayas e Jobicy.</small>
             </label>
           )}
           <label>Descartar se o título tiver

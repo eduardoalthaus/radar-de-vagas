@@ -57,6 +57,7 @@ const PERFIL: PerfilBusca = {
   cargos: ['analista de dados', 'analista de bi', 'data analyst', 'analytics engineer', 'cientista de dados'],
   competencias: ['sql', 'python', 'power bi', 'excel avançado', 'looker', 'postgresql', 'indicadores', 'inglês'],
   excluir: ['jovem aprendiz', 'estágio', 'estagiário', 'estagiária', 'intern', 'internship', 'trainee'],
+  sem_graduacao: false,
   nota_minima: 50, ultima_busca: quando(0.3),
 }
 

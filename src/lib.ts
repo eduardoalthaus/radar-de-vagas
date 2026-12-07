@@ -77,6 +77,7 @@ export interface PerfilBusca {
   cargos: string[]
   competencias: string[]
   excluir: string[]
+  sem_graduacao: boolean
   nota_minima: number
   ultima_busca: string | null
 }
