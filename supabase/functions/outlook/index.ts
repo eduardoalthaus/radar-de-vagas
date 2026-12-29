@@ -4,6 +4,10 @@
 //   POST { acao: 'ler' }        (JWT do usuário ou header x-cron-segredo) -> lê e-mails novos e atualiza as vagas
 // Precisa dos secrets MS_CLIENT_ID e MS_CLIENT_SECRET (app registrado no Microsoft Entra).
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import {
+  BUSCA_GRAPH, EVENTO, ROTULO, associar, classificar, eMensagemDeProcesso, nomePortal, novoStatus,
+  type Vaga,
+} from './classificador.ts'
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 const CLIENT_ID = Deno.env.get('MS_CLIENT_ID') ?? ''
@@ -16,11 +20,14 @@ const GRAPH = 'https://graph.microsoft.com/v1.0'
 const ESCOPOS = 'offline_access User.Read Mail.Read'
 const DIAS_INICIAIS = 60 // na primeira leitura, olha os últimos 60 dias
 
-type Tipo = 'candidatura' | 'avanco' | 'teste' | 'entrevista' | 'oferta' | 'recusa' | 'outro'
-type Status = 'interesse' | 'aplicado' | 'em_analise' | 'entrevista' | 'teste' | 'oferta' | 'recusado' | 'desistiu'
-type Vaga = { id: string; empresa: string; cargo: string; link: string | null; status: Status }
-
-const norm = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+type GraphMensagem = {
+  id: string
+  subject?: string | null
+  from?: { emailAddress?: { address?: string | null } | null } | null
+  receivedDateTime: string
+  bodyPreview?: string | null
+  body?: { content?: string | null } | null
+}
 
 // ---------- OAuth ----------
 
@@ -77,121 +84,7 @@ async function callback(url: URL) {
   }
 }
 
-// ---------- classificação dos e-mails ----------
-
-// A ordem importa: uma recusa costuma mencionar "etapa", um convite de entrevista pode citar "teste"
-const REGRAS: [Tipo, RegExp][] = [
-  // "Obrigada pelo interesse em fazer parte do nosso time!" é o assunto padrão de recusa da Gupy
-  ['recusa', /nao (seguiremos|vamos seguir|avancou|avancara|foi selecionad|prosseguir|daremos continuidade)|infelizmente|processo (foi )?(encerrad|finalizad|cancelad)|outr[oa]s? (candidat|perfi)|reprovad|nao foi possivel seguir|(obrigad[oa]|agradecemos) pelo interesse|agradecemos (a )?sua participacao|optamos por (dar andamento|seguir|prosseguir) com outr|vaga (foi )?descontinuada|seguiremos em conexao|unfortunately|not (be )?moving forward|decided to (move|proceed) with other|other candidates|position has been (filled|closed)|not selected|regret to inform|will not be proceeding/],
-  ['oferta', /proposta|carta oferta|voce foi aprovad|foi contratad|bem[- ]vind[oa] ao time|parabens.{0,40}aprovad|job offer|offer letter|pleased to offer|welcome to the team|congratulations.{0,40}offer/],
-  ['entrevista', /entrevista|bate[- ]papo|conversa com (o|a) (gestor|lider|time|rh)|interview|schedule a call|chat with (our|the) (team|hiring|recruiter)|meet the team/],
-  ['teste', /teste|desafio|case tecnico|avaliacao|fit cultural|prova |mapeamento comportamental|etapa (de )?video|concluir etapa|etapa .{0,60}desbloqueada|etapa desbloqueada foi|technical (test|assessment|challenge)|coding challenge|take[- ]home|case study|online assessment|hackerrank|codility|testgorilla/],
-  ['candidatura', /confirmacao de candidatura|recebemos (a )?sua candidatura|candidatura (foi )?(realizada|recebida|enviada|confirmada|concluida)|inscricao (foi )?(realizada|confirmada|concluida)|obrigad[oa] por se (candidatar|inscrever)|application (received|submitted|confirmed)|thank you for applying|thanks for applying|we received your application/],
-  ['avanco', /avancou|proxima etapa|nova etapa|mudou de etapa|segue no processo|continua no processo|next step|moving you forward|shortlisted/],
-]
-
-// E-mails de portais que não são sobre uma candidatura: alertas de vaga, banco de talentos, cadastro
-const ALERTA = /^nova vaga|vagas? (recomendad|para voce|que combinam|novas)|novas oportunidades|encontramos vagas|receba vagas|queremos voce no banco de talentos|confirmar seu e-?mail|convite pra conhecer|job alert|new jobs? for you|alerta de vaga|quem visualizou seu perfil|viewed your profile|convite para conectar|resumo semanal|weekly digest/
-
-function classificar(texto: string): Tipo {
-  const t = norm(texto)
-  return REGRAS.find(([, re]) => re.test(t))?.[0] ?? 'outro'
-}
-
-// ---------- associação e-mail -> vaga ----------
-
-function pistasDoLink(link: string | null) {
-  if (!link) return { sub: null as string | null, jobId: null as string | null }
-  try {
-    const u = new URL(link)
-    if (u.hostname.endsWith('.gupy.io')) {
-      const sub = u.hostname.replace('.gupy.io', '')
-      const b64 = u.pathname.split('/').pop() ?? ''
-      const jobId = atob(b64.replace(/-/g, '+').replace(/_/g, '/')).match(/"jobId":(\d+)/)?.[1] ?? null
-      return { sub, jobId }
-    }
-    if (u.hostname.endsWith('.solides.com.br')) {
-      const sub = u.hostname.replace('.vagas.solides.com.br', '').replace('.solides.com.br', '')
-      const jobId = u.pathname.match(/\/vaga\/(\d+)/)?.[1] ?? null
-      return { sub, jobId }
-    }
-    return { sub: null, jobId: null }
-  } catch {
-    return { sub: null, jobId: null }
-  }
-}
-
-const PALAVRAS_VAZIAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'em', 'para', 'com', 'pessoa', 'vaga', 'remoto', 'home', 'office'])
-const EMPRESA_GENERICA = new Set(['grupo', 'group', 'empresa', 'oficial', 'tecnologia', 'conecte', 'pessoa', 'the', 'ltda'])
-const limpo = (s: string) => ` ${norm(s).replace(/[^a-z0-9]+/g, ' ').trim()} `
-
-function associar(texto: string, vagas: Vaga[]): Vaga | null {
-  const t = norm(texto)
-  const tl = limpo(texto)
-  let melhor: Vaga | null = null
-  let maior = 0
-  for (const v of vagas) {
-    let pontos = 0
-    const { sub, jobId } = pistasDoLink(v.link)
-    if (jobId && t.includes(jobId)) pontos += 40
-    if (sub && t.includes(`${sub}.gupy.io`)) pontos += 20
-    const empresa = limpo(v.empresa.split(/\s+[|–-]\s+|\s*\|\s*/)[0])
-    const nucleo = empresa.trim().split(' ').find(p => p.length >= 3 && !EMPRESA_GENERICA.has(p))
-    if (empresa.trim().length >= 3 && tl.includes(empresa)) pontos += 15
-    else if (nucleo && tl.includes(` ${nucleo} `)) pontos += 15
-    // Só associa com alguma pista forte (id da vaga, subdomínio ou empresa); o cargo só desempata
-    if (pontos === 0) continue
-    const cargo = limpo(v.cargo.split('|')[0])
-    if (cargo.trim().length > 8 && tl.includes(cargo)) pontos += 10
-    const palavras = norm(v.cargo).split(/[^a-z0-9]+/).filter(p => p.length > 2 && !PALAVRAS_VAZIAS.has(p))
-    if (palavras.length) pontos += 10 * (palavras.filter(p => t.includes(p)).length / palavras.length)
-    if (pontos > maior) { maior = pontos; melhor = v }
-  }
-  return melhor
-}
-
-// ---------- efeito na vaga ----------
-
-const FINAIS: Status[] = ['oferta', 'recusado', 'desistiu']
-const ROTULO: Record<Tipo, string> = {
-  candidatura: 'Candidatura confirmada', avanco: 'Avançou de etapa', teste: 'Teste', entrevista: 'Entrevista',
-  oferta: 'Proposta', recusa: 'Processo encerrado', outro: 'E-mail',
-}
-const EVENTO: Record<Tipo, string> = {
-  candidatura: 'aplicacao', avanco: 'resposta', teste: 'teste', entrevista: 'entrevista', oferta: 'oferta', recusa: 'recusa', outro: 'nota',
-}
-
-function novoStatus(atual: Status, tipo: Tipo): Status | null {
-  if (FINAIS.includes(atual)) return null
-  switch (tipo) {
-    case 'candidatura': return atual === 'interesse' ? 'aplicado' : null
-    case 'avanco': return ['interesse', 'aplicado'].includes(atual) ? 'em_analise' : null
-    case 'teste': return atual === 'teste' ? null : 'teste'
-    case 'entrevista': return atual === 'entrevista' ? null : 'entrevista'
-    case 'oferta': return 'oferta'
-    case 'recusa': return 'recusado'
-    default: return null
-  }
-}
-
 // ---------- leitura ----------
-
-const PORTAIS: [RegExp, string][] = [
-  [/gupy/i, 'Gupy'],
-  [/solides/i, 'Sólides'],
-  [/greenhouse/i, 'Greenhouse'],
-  [/lever\.co/i, 'Lever'],
-  [/workday|myworkday/i, 'Workday'],
-  [/ashby/i, 'Ashby'],
-  [/smartrecruiters/i, 'SmartRecruiters'],
-  [/linkedin/i, 'LinkedIn'],
-  [/inhire/i, 'InHire'],
-  [/compleo/i, 'Compleo'],
-  [/pandape/i, 'PandaPé'],
-  [/kenoby/i, 'Kenoby'],
-]
-const nomePortal = (remetente: string) => PORTAIS.find(([re]) => re.test(remetente))?.[1] ?? 'E-mail'
-const BUSCA_GRAPH = '"from:gupy" OR "from:solides" OR "from:greenhouse" OR "from:lever" OR "from:workday" OR "from:ashby" OR "from:smartrecruiters" OR "from:linkedin" OR "from:inhire" OR "from:compleo" OR "from:pandape" OR "from:kenoby"'
 
 async function lerConexao(userId: string) {
   const { data: c } = await admin.from('conexoes_email').select('*').eq('user_id', userId).single()
@@ -204,7 +97,7 @@ async function lerConexao(userId: string) {
 
     // Busca e-mails de portais e ATS conhecidos em qualquer pasta, independente do volume da caixa.
     // $search não aceita $filter/$orderby junto, então o corte por data é feito aqui.
-    const msgs: any[] = []
+    const msgs: GraphMensagem[] = []
     let url: string | null = `/me/messages?$search=${encodeURIComponent(BUSCA_GRAPH)}` +
       '&$top=50&$select=id,subject,from,receivedDateTime,bodyPreview,body'
     for (let pagina = 0; url && pagina < 20; pagina++) {
@@ -212,13 +105,10 @@ async function lerConexao(userId: string) {
       msgs.push(...r.value)
       url = r['@odata.nextLink'] ?? null
     }
-    // Só e-mails de portais/ATS desde a última leitura, sem alertas de vaga ou spam
+    // Só e-mails de portais/ATS desde a última leitura, sem alertas de vaga ou ruído social
     const relevantes = msgs
       .filter(m => m.receivedDateTime >= desde)
-      .filter(m => {
-        const end = m.from?.emailAddress?.address ?? ''
-        return PORTAIS.some(([re]) => re.test(end)) && !ALERTA.test(norm(m.subject ?? ''))
-      })
+      .filter(m => eMensagemDeProcesso(m.from?.emailAddress?.address ?? '', m.subject ?? ''))
       .sort((a, b) => a.receivedDateTime.localeCompare(b.receivedDateTime))
 
     const { data: vagas } = await admin.from('vagas').select('id, empresa, cargo, link, status').eq('user_id', userId)
